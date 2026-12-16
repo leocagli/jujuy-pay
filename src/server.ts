@@ -8,12 +8,12 @@ import * as web from './channels/web.js';
 import { broadcast } from './newsletter.js';
 import { markPaid } from './orders.js';
 import { checkoutPage, donePage, pendingPage, ticketPage, ticketPng } from './pages.js';
-import { verifyPayment as verifyMp } from './payments/mercadopago.js';
+import * as mp from './payments/mercadopago.js';
 import { findPayment, payFromDemoWallet } from './payments/stellar.js';
 import { verifySession as verifyStripe } from './payments/stripe.js';
 import { rates } from './fx.js';
 import { seed } from './seed.js';
-import { broadcasts, orders, users } from './store.js';
+import { broadcasts, orders, users, type Order } from './store.js';
 
 const app = express();
 app.use(express.json());
@@ -64,13 +64,23 @@ app.get('/api/orders/:id', (req, res) => {
   return o ? res.json({ id: o.id, status: o.status }) : res.status(404).json({ error: 'not found' });
 });
 
+// Consulta al proveedor si la orden ya se pagó y, si es así, la confirma. Nunca confiamos en lo que
+// dice la URL de retorno ni el aviso: el dato sale siempre de la API de Mercado Pago o de Horizon.
+async function checkPayment(o: Order) {
+  if (o.status !== 'pending' || !o.live) return;
+  try {
+    const ref = o.method === 'mp' ? await mp.findPayment(o) : o.method === 'stellar' ? await findPayment(o) : null;
+    if (ref) await markPaid(o.id, ref);
+  } catch (e) {
+    console.error(`[${o.method} ${o.id}]`, (e as Error).message);
+  }
+}
+
 app.get('/pay/mp/return', async (req, res) => {
   const o = orders.get(String(req.query.order ?? ''));
   if (!o) return res.status(404).send('Orden no encontrada');
-  const paymentId = String(req.query.payment_id ?? '');
-  if (paymentId && (await verifyMp(paymentId)) === o.id) await markPaid(o.id, paymentId);
-  const fresh = orders.get(o.id)!;
-  res.send(fresh.status === 'paid' ? donePage(fresh) : pendingPage(fresh));
+  await checkPayment(o);
+  res.send(o.status === 'paid' ? donePage(o) : pendingPage(o));
 });
 
 app.post('/webhooks/mercadopago', async (req, res) => {
@@ -78,8 +88,12 @@ app.post('/webhooks/mercadopago', async (req, res) => {
   const id = String(req.body?.data?.id ?? req.query['data.id'] ?? req.query.id ?? '');
   const type = String(req.body?.type ?? req.query.type ?? req.query.topic ?? '');
   if (type !== 'payment' || !id) return;
-  const orderId = await verifyMp(id);
-  if (orderId) await markPaid(orderId, id);
+  try {
+    const o = orders.get((await mp.orderIdOf(id)) ?? '');
+    if (o) await checkPayment(o);
+  } catch (e) {
+    console.error('[mp webhook]', (e as Error).message);
+  }
 });
 
 app.get('/pay/stripe/return', async (req, res) => {
@@ -109,10 +123,7 @@ app.post('/pay/:id/simulate', async (req, res) => {
 app.post('/pay/:id/check', async (req, res) => {
   const o = orders.get(req.params.id);
   if (!o) return res.status(404).send('Orden no encontrada');
-  if (o.method === 'stellar' && o.status === 'pending') {
-    const hash = await findPayment(o);
-    if (hash) await markPaid(o.id, hash);
-  }
+  await checkPayment(o);
   res.redirect(`/pay/${o.id}`);
 });
 
@@ -133,18 +144,16 @@ app.post('/pay/:id/stellar-demo', async (req, res) => {
   res.redirect(`/pay/${o.id}`);
 });
 
-// Poller de Stellar: revisa cada 15 s las órdenes USDC pendientes.
-setInterval(async () => {
-  if (!live.stellar()) return;
-  for (const o of orders.all().filter((x) => x.method === 'stellar' && x.status === 'pending')) {
-    try {
-      const hash = await findPayment(o);
-      if (hash) await markPaid(o.id, hash);
-    } catch (e) {
-      console.error('[stellar poll]', (e as Error).message);
-    }
+// Revisa las órdenes pendientes de Mercado Pago y Stellar de las últimas 24 h. Así el ticket sale solo,
+// aunque el servidor corra en localhost y no pueda recibir avisos.
+async function pollPending() {
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  for (const o of orders.all()) {
+    if (o.status === 'pending' && o.live && Date.parse(o.createdAt) > since) await checkPayment(o);
   }
-}, 15000);
+  setTimeout(pollPending, 5000);
+}
+pollPending();
 
 // ---------- Tickets ----------
 app.get('/ticket/:id.png', async (req, res) => {

@@ -60,6 +60,11 @@ ${canPayFromDemoWallet() ? `<form method="post" action="/pay/${o.id}/stellar-dem
     body = `<div class="card"><h1>Pague com PIX</h1>
 <p class="muted">Escaneie o QR no app do seu banco. <b>Demo:</b> este QR não é um PIX real.</p>
 <img class="qr" src="${qr}" alt="QR PIX demo">${simulate}</div>`;
+  } else if (o.live && o.payUrl) {
+    body = `<div class="card"><h1>${esc(methodLabel[o.method])}</h1>
+<a class="btn" href="${esc(o.payUrl)}" target="_blank" rel="noopener">Pagar ${fmt(o.amount, o.currency)}</a>
+${o.method === 'mp' ? `<form method="post" action="/pay/${o.id}/check"><button class="btn secondary">Ya pagué, verificar</button></form>` : ''}
+<p class="muted">Cuando se acredite el pago, el ticket te llega al chat.</p></div>`;
   } else {
     body = mockCardForm(o);
   }

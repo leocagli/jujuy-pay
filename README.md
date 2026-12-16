@@ -36,10 +36,19 @@ Cada medio de pago funciona sin claves: el link lleva a una página propia con e
 
 | Medio | Variable | Real |
 |---|---|---|
-| Mercado Pago (ARS) | `MP_ACCESS_TOKEN` (TEST-...) | Checkout Pro + webhook |
+| Mercado Pago (ARS) | `MP_ACCESS_TOKEN` (vendedor de prueba, APP_USR...) | Link de Checkout Pro por el monto de la orden; se confirma solo, también en localhost |
 | Tarjeta del exterior | `STRIPE_SECRET_KEY` (sk_test_...) | Stripe Checkout en la moneda del turista |
 | USDC en Stellar | `STELLAR_MERCHANT_ADDRESS` | QR SEP-7 con memo; Horizon confirma el pago solo |
 | PIX | (siempre simulado) | Un PIX real necesita una cuenta en Brasil |
+
+### Mercado Pago
+
+1. En [Tus integraciones](https://www.mercadopago.com.ar/developers/panel/app) creá una app con Checkout Pro y, en *Cuentas de prueba*, un vendedor y un comprador.
+2. Copiá el Access Token del vendedor de prueba en `MP_ACCESS_TOKEN` (archivo `.env`) y reiniciá.
+3. Comprá algo en el simulador con la opción 1. Abrí el link en una ventana de incógnito, con la sesión del comprador de prueba.
+4. Tarjeta de prueba: Mastercard `5031 7557 3453 0604`, CVV `123`, vencimiento `11/30`, titular `APRO`, DNI `12345678`.
+
+El servidor busca el pago por número de orden cada 5 segundos y solo entrega el ticket si está aprobado, en pesos y por el total.
 
 ### WhatsApp con Twilio Sandbox
 
